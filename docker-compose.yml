@@ -1,0 +1,74 @@
+version: "3.9"
+
+services:
+
+  # ── 1. Simulador IoT (reemplaza sensores físicos) ──────────────────────────
+  simulator:
+    build: ./simulator
+    container_name: iot_simulator
+    environment:
+      - API_URL=http://api:8000/ingest
+      - SEND_INTERVAL=2          # segundos entre envíos
+      - NUM_SENSORS=5            # sensores simulados en paralelo
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - telemetria_net
+
+  # ── 2. API de ingesta (FastAPI) ────────────────────────────────────────────
+  api:
+    build: ./api
+    container_name: ingesta_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - parquet_data:/app/data/parquet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - telemetria_net
+
+  # ── 3. Procesador paralelo (Dask + multiprocessing) ───────────────────────
+  processor:
+    build: ./processor
+    container_name: parallel_processor
+    volumes:
+      - parquet_data:/app/data/parquet
+    environment:
+      - PARQUET_PATH=/app/data/parquet
+      - PROCESS_INTERVAL=10      # segundos entre ciclos de procesamiento
+      - NUM_WORKERS=4
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - telemetria_net
+
+  # ── 4. Dashboard (Streamlit) ───────────────────────────────────────────────
+  dashboard:
+    build: ./dashboard
+    container_name: streamlit_dashboard
+    ports:
+      - "8501:8501"
+    volumes:
+      - parquet_data:/app/data/parquet
+    environment:
+      - PARQUET_PATH=/app/data/parquet
+      - API_URL=http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - telemetria_net
+
+volumes:
+  parquet_data:
+
+networks:
+  telemetria_net:
+    driver: bridge
